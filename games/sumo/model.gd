@@ -310,8 +310,16 @@ func _think(slot: int) -> Vector2:
 	var direction := _octant(lead)
 	var distance := offset.length()
 	var incoming: bool = int(rival.strike_tick) > tick and int(rival.strike_tick) - tick <= 7
-	var threatened := incoming and distance < 1.82 and (-offset).normalized().dot(Vector2.from_angle(rival.face)) > 0.84
-	if threatened and rng.randf() < 0.41:
+	var facing_me := (-offset).normalized().dot(Vector2.from_angle(rival.face)) > 0.84
+	var threatened := incoming and distance < 1.82 and facing_me
+	# Near the lip, a cautious robot reads an armed rival squaring up and plants
+	# its feet early: bracing takes PLANT_DELAY ticks, longer than a reaction.
+	var armed := tick >= int(rival.ready_tick) and tick >= int(rival.guard_until)
+	var cornered := armed and facing_me and distance < 2.15 and edge > 3.1 and int(rival.strike_tick) <= tick
+	if cornered and rng.randf() < lerpf(0.34, 0.06, p.boldness):
+		direction = Vector2.ZERO
+		p.think_tick = tick + rng.randi_range(18, 26)
+	elif threatened and rng.randf() < 0.41:
 		direction = _octant(offset.orthogonal() * float(p.sidestep) - at * 0.32)
 	elif distance < 1.57 and tick >= int(p.ready_tick) and tick >= int(p.guard_until):
 		p.queued = rng.randf() < lerpf(0.36, 0.68, p.boldness)

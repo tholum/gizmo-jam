@@ -19,7 +19,28 @@ const KEYS := {
 	KEY_D: Pads.RIGHT, KEY_RIGHT: Pads.RIGHT,
 }
 const DIRECTIONS := {"up": Pads.UP, "down": Pads.DOWN, "left": Pads.LEFT, "right": Pads.RIGHT}
+const AUDIO := {
+	"palm": preload("res://games/sumo/assets/audio/sfx/palm.ogg"),
+	"windup": preload("res://games/sumo/assets/audio/sfx/windup.ogg"),
+	"whiff": preload("res://games/sumo/assets/audio/sfx/whiff.ogg"),
+	"stomp": preload("res://games/sumo/assets/audio/sfx/stomp.ogg"),
+	"fall": preload("res://games/sumo/assets/audio/sfx/fall.ogg"),
+	"land": preload("res://games/sumo/assets/audio/sfx/land.ogg"),
+	"drop": preload("res://games/sumo/assets/audio/sfx/drop.ogg"),
+	"cheer": preload("res://games/sumo/assets/audio/sfx/cheer.ogg"),
+	"drum": preload("res://games/sumo/assets/audio/sfx/drum.ogg"),
+	"ring_out": preload("res://games/sumo/assets/audio/voice/ring_out.ogg"),
+	"double_out": preload("res://games/sumo/assets/audio/voice/double_out.ogg"),
+	"unstoppable": preload("res://games/sumo/assets/audio/voice/unstoppable.ogg"),
+	"new_leader": preload("res://games/sumo/assets/audio/voice/new_leader.ogg"),
+}
+const VOICES := ["ring_out", "double_out", "unstoppable", "new_leader"]
+## A scorer's ring-outs this close together are a double; three inside the
+## streak window earn the streak call.
+const DOUBLE_TICKS := 45
+const STREAK_TICKS := 15 * 60
 const PLATE_SIZE := Vector2(204, 79)
+const GOLD := Color("ffd35a")
 const SAND := Color("ffdfae")
 const MINT := Color("a4e5dc")
 
@@ -46,6 +67,19 @@ var _last_hits := 0
 var _last_sfx_tick := Model.NEVER
 var _ten_seconds := false
 var _lead := 0
+var _leader := -1
+var _audio: Dictionary = {}
+var _voice_player: AudioStreamPlayer
+var _voice_at := -100000
+var _palm_at := -100000
+var _said_first := false
+var _new_leader_at := -100000
+var _streak_said: Array[int] = [-100000, -100000, -100000, -100000, -100000, -100000]
+var _scored: Array = [[], [], [], [], [], []]
+var _pop := PackedFloat32Array([0, 0, 0, 0, 0, 0])
+var _shown_score := PackedInt32Array([0, 0, 0, 0, 0, 0])
+var _last_second := -1
+var _timer_pop := 0.0
 
 func _init(owner: Node) -> void:
 	main = owner
@@ -62,6 +96,8 @@ func stage(on: bool, menu: bool) -> void:
 			stage_node.queue_free()
 			stage_node = null
 			_demo = null
+			_audio.clear()
+			_voice_player = null
 		return
 	if not is_instance_valid(stage_node):
 		stage_node = Arena.new()
@@ -98,6 +134,18 @@ func round_started() -> void:
 	_last_sfx_tick = Model.NEVER
 	_ten_seconds = false
 	_lead = 0
+	_leader = -1
+	_said_first = false
+	_new_leader_at = -100000
+	_streak_said.fill(-100000)
+	for list in _scored:
+		list.clear()
+	_pop.fill(0.0)
+	_shown_score.fill(0)
+	_last_second = -1
+	_timer_pop = 0.0
+	if is_instance_valid(stage_node):
+		stage_node.events.clear()
 
 func finish_hold() -> float:
 	return 1.25
@@ -148,11 +196,11 @@ func build_hud() -> void:
 		hud.add_child(plate)
 		plate.draw.connect(_draw_plate.bind(plate, i))
 		_plates.append(plate)
-		var caption: Label = main._label(plate, "", Rect2(43, 8, 110, 25), 17, Kit.INK, true)
+		var caption: Label = main._label(plate, "", Rect2(43, 8, 92, 25), 17, Kit.INK, true)
 		caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		_names.append(caption)
 		_stances.append(main._label(plate, "", Rect2(43, 34, 130, 21), 14, MINT, true))
-		_points.append(main._label(plate, "", Rect2(153, 4, 40, 37), 28, SAND, true, HORIZONTAL_ALIGNMENT_RIGHT))
+		_points.append(main._label(plate, "", Rect2(132, 0, 58, 46), 38, SAND, true, HORIZONTAL_ALIGNMENT_RIGHT))
 	main._plate_callouts()
 	main._layout_hud()
 
@@ -175,7 +223,9 @@ func _draw_plate(plate: Control, slot: int) -> void:
 	plate.draw_colored_polygon(Kit.slab(Rect2(8, 9, 23, 45), 6), team)
 	Kit.text(plate, str(slot + 1), Vector2(21, Kit.baseline(33, 22)), 22, Kit.OUTLINE, 0, 0.5)
 	if _lead > 0 and p.score == _lead:
-		plate.draw_rect(Rect2(159, 44, 26, 4), SAND)
+		var chip := Kit.slab(Rect2(132, -15, 58, 22), 5)
+		plate.draw_colored_polygon(chip, GOLD)
+		Kit.text(plate, "1ST", Vector2(161, Kit.baseline(-15, 22) + 1), 15, Kit.OUTLINE, 0, 0.5)
 	var tick: int = main.model.tick
 	var guard: bool = tick < int(p.guard_until)
 	var lock_until: int = p.guard_until if guard else p.ready_tick
@@ -189,7 +239,15 @@ func update_hud() -> void:
 	var model: RefCounted = main.model
 	var seconds := ceili(model.remaining())
 	_timer.text = "%d:%02d" % [floori(seconds / 60.0), seconds % 60]
-	_timer.modulate = SAND if seconds <= 10 else Color.WHITE
+	_timer.modulate = Color("ff7a5c") if seconds <= 10 and model.phase == "running" else Color.WHITE
+	# The clock thumps once a second through the last ten.
+	if seconds != _last_second:
+		if seconds <= 10 and _last_second > seconds and model.phase == "running":
+			_timer_pop = 1.0
+		_last_second = seconds
+	_timer_pop = maxf(0.0, _timer_pop - 0.033 * 4.0)
+	_timer.pivot_offset = _timer.size * 0.5
+	_timer.scale = Vector2.ONE * (1.0 + 0.22 * _timer_pop * _timer_pop)
 	_lead = 0
 	for p in model.players:
 		_lead = maxi(_lead, p.score)
@@ -198,7 +256,14 @@ func update_hud() -> void:
 		var local: bool = main.is_local(i)
 		_names[i].text = "%s  %s" % [main._role(i, p, main.session.my_slot()), p.name] if local else str(p.name)
 		_points[i].text = str(p.score)
-		_points[i].modulate = SAND if _lead > 0 and p.score == _lead else Color.WHITE
+		if int(p.score) > _shown_score[i]:
+			_pop[i] = 1.0
+		_shown_score[i] = p.score
+		_pop[i] = maxf(0.0, _pop[i] - 0.033 * 2.6)
+		var bump := _pop[i] * _pop[i]
+		_plates[i].scale = Vector2.ONE * (1.0 + 0.13 * bump)
+		_points[i].modulate = Color.WHITE.lerp(Kit.colors[i].lightened(0.5), bump) if bump > 0.0 \
+			else (GOLD if _lead > 0 and p.score == _lead else Color.WHITE)
 		_stances[i].text = _stance(p, model.tick)
 		_stances[i].modulate = Color.WHITE if p.alive else Kit.DIM
 		_plates[i].queue_redraw()
@@ -221,11 +286,7 @@ func _update_cues(model: RefCounted) -> void:
 	if not _ten_seconds and model.remaining() <= 10.0 and model.phase == "running":
 		_ten_seconds = true
 		main._voice("ten_seconds")
-	var hit: bool = model.hit_count > _last_hits
-	var swung: bool = model.strike_count > _last_shoves
-	if (hit or swung) and model.tick - _last_sfx_tick >= 10:
-		main._sfx("shove" if hit else "dash", 180.0 if hit else 320.0, 1.0 if hit else 1.14)
-		_last_sfx_tick = model.tick
+	_play_events(model)
 	_last_shoves = model.strike_count
 	_last_hits = model.hit_count
 	var local_points: Array[int] = []
@@ -249,7 +310,7 @@ func _update_cues(model: RefCounted) -> void:
 			local_outs.append(i)
 		_events.push_front({"text": text, "color": color, "until": model.tick + Model.HZ * 2})
 	if fall:
-		main._sfx("eliminated", 125.0, 1.18)
+		_announce(model)
 	if not local_points.is_empty():
 		main._sfx("clear", 510.0)
 		for slot in local_points:
@@ -274,6 +335,128 @@ func _feedback(slot: int, text: String, color: Color, bad: bool) -> void:
 		else:
 			main.hud_feedback.pop(text, color)
 		main.feedback_time = 1.05
+
+# -------------------------------------------------------------------- Sound
+
+## Arena events (fighter.gd) become sound. Remote seats are quieter than the
+## local fighters, and the busiest sounds are rate-limited.
+func _play_events(model: RefCounted) -> void:
+	if not is_instance_valid(stage_node):
+		return
+	var list: Array = stage_node.events
+	for event in list:
+		var mine: bool = event.get("local", false)
+		match event.kind:
+			"go":
+				_play("drum", 1.0, -3.0)
+				_play("cheer", 1.0, -8.0)
+			"windup":
+				if mine:
+					_play("windup", randf_range(0.96, 1.05), -4.0)
+			"strike":
+				if mine:
+					_play("whiff", randf_range(0.92, 1.08), -8.0)
+			"hit":
+				var now := Time.get_ticks_msec()
+				if now - _palm_at >= 55:
+					_palm_at = now
+					_play("palm", randf_range(0.9, 1.1) * (0.9 if event.get("braced", false) else 1.0),
+						-1.0 if mine or event.get("power", 0.5) > 0.9 else -5.0)
+			"plant":
+				if mine:
+					_play("stomp", randf_range(0.95, 1.05), -6.0)
+			"out":
+				_play("fall", randf_range(0.95, 1.05), -2.0 if mine else -6.0)
+				_play("drum", randf_range(0.97, 1.03), -4.0)
+				_play("cheer", randf_range(0.96, 1.04), -6.0)
+			"land":
+				_play("land", randf_range(0.92, 1.06), -2.0 if mine else -6.0)
+			"touchdown":
+				_play("drop", randf_range(0.95, 1.05), -4.0 if mine else -9.0)
+	list.clear()
+
+## Announcer moments for a batch of ring-outs: a double, a streak, the first
+## ring-out of the round, one the local player scored, or a new sole leader.
+func _announce(model: RefCounted) -> void:
+	var line := ""
+	var tick: int = model.tick
+	for i in Model.SEATS:
+		var p: Dictionary = model.players[i]
+		var mine: Array = _scored[i]
+		while mine.size() < int(p.score):
+			mine.append(tick)
+		while not mine.is_empty() and tick - int(mine[0]) > STREAK_TICKS:
+			mine.pop_front()
+		if mine.size() >= 2 and int(mine[-1]) == tick and tick - int(mine[-2]) <= DOUBLE_TICKS:
+			line = "double_out"
+		elif mine.size() >= 3 and int(mine[-1]) == tick and tick - _streak_said[i] > STREAK_TICKS and line != "double_out":
+			_streak_said[i] = tick
+			line = "unstoppable"
+	var best := -1
+	var tied := false
+	for i in Model.SEATS:
+		var p: Dictionary = model.players[i]
+		if not p.active or int(p.score) <= 0:
+			continue
+		if best < 0 or int(p.score) > int(model.players[best].score):
+			best = i
+			tied = false
+		elif int(p.score) == int(model.players[best].score):
+			tied = true
+	var leader := -1 if tied else best
+	var leader_changed := leader >= 0 and leader != _leader and _leader >= 0
+	if leader >= 0:
+		_leader = leader
+	if line.is_empty():
+		var scored_local := false
+		for i in Model.SEATS:
+			if main.is_local(i) and not _scored[i].is_empty() and int(_scored[i][-1]) == tick:
+				scored_local = true
+		if not _said_first or scored_local:
+			line = "ring_out"
+		elif leader_changed and tick - _new_leader_at > 6 * Model.HZ:
+			_new_leader_at = tick
+			line = "new_leader"
+	_said_first = true
+	if not line.is_empty():
+		_say(line)
+
+func _say(id: String) -> void:
+	if main.test_mode:
+		main.sound_log.append("voice:" + id)
+	if not main.sound_enabled or main.test_mode or not is_instance_valid(stage_node):
+		return
+	var now := Time.get_ticks_msec()
+	if now - _voice_at < 1400 and id == "ring_out":
+		return
+	_voice_at = now
+	if not is_instance_valid(_voice_player):
+		_voice_player = AudioStreamPlayer.new()
+		_voice_player.volume_db = -1.0
+		stage_node.add_child(_voice_player)
+	_voice_player.stream = AUDIO[id]
+	_voice_player.play()
+
+func _play(id: String, pitch: float = 1.0, volume: float = -4.0) -> void:
+	if main.test_mode:
+		main.sound_log.append(id)
+	if not main.sound_enabled or main.test_mode or not is_instance_valid(stage_node):
+		return
+	# Two players per sound, so a quick second hit does not cut the first off.
+	var pair: Array = _audio.get(id, [])
+	if pair.is_empty():
+		for n in 2:
+			var player := AudioStreamPlayer.new()
+			player.stream = AUDIO[id]
+			stage_node.add_child(player)
+			pair.append(player)
+		_audio[id] = pair
+	var player: AudioStreamPlayer = pair[0] if not pair[0].playing else pair[1]
+	if player.playing:
+		player = pair[0] if pair[0].get_playback_position() > pair[1].get_playback_position() else pair[1]
+	player.pitch_scale = pitch
+	player.volume_db = volume
+	player.play()
 
 # -------------------------------------------------------------------- Input
 
