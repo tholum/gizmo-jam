@@ -1,7 +1,9 @@
 extends SceneTree
-## Platform timing, collision credit, optional seats and snapshot parity.
+## Platform timing, collision credit, optional seats and snapshot parity,
+## plus the arena's presentation states driven from synchronized data.
 
 const Model = preload("res://games/bumper_cars/model.gd")
+const Arena = preload("res://games/bumper_cars/arena.gd")
 
 var checks := 0
 var failures := 0
@@ -27,6 +29,12 @@ func _initialize() -> void:
 	test_boost()
 	test_sparse_slots()
 	test_single_driver()
+	call_deferred("_arena_phase")
+
+## The arena needs a running tree, so its checks wait for the first frame.
+func _arena_phase() -> void:
+	await process_frame
+	test_arena_states()
 	print("BUMPER RULES ", "PASS" if failures == 0 else "FAILED", " (", checks, " checks)")
 	quit(0 if failures == 0 else 1)
 
@@ -114,3 +122,64 @@ func test_single_driver() -> void:
 	model.step(Model.COUNTDOWN)
 	model.step(Model.MAX_STEP)
 	check(model.phase == "finished" and model.alive_count() == 0 and model.winners().is_empty(), "solo fall ends without a winner")
+
+func make_arena() -> Node3D:
+	var arena: Node3D = Arena.new()
+	root.add_child(arena)
+	check(arena.camera != null, "the arena builds in a running tree")
+	arena.set_level("low")
+	arena.set_menu(false)
+	return arena
+
+## Everything here is read from snapshot fields, so a guest's arena shows
+## the same states as the host's.
+func test_arena_states() -> void:
+	var host := fixture()
+	var arena := make_arena()
+	host.step(Model.COUNTDOWN)
+	arena.update_visuals(host, 0.016, 0)
+	check(arena.car_state(0).ready and arena.car_state(0).driver_clip == "idle", "a fresh car shows a ready lamp and an idle driver")
+	host.players[0].pos = Vector2(-4.0, 0.0)
+	host.players[1].pos = Vector2(-1.4, 0.0)
+	host.command(0, "right", true)
+	host.command(0, "dash", true)
+	host.step(Model.MAX_STEP)
+	arena.update_visuals(host, Model.MAX_STEP, 0)
+	check(arena.car_state(0).boosting and not arena.car_state(0).ready, "boosting shows flames and a charging lamp")
+	var hits: int = host.hit_count
+	for n in 12:
+		host.step(Model.MAX_STEP)
+		arena.update_visuals(host, Model.MAX_STEP, 0)
+	check(host.hit_count > hits, "the staged boost lands a hit")
+	check(arena.car_state(0).jolt > 0.0 or arena.car_state(1).jolt > 0.0, "a hit squashes the cars involved")
+	check(arena.car_state(1).driver_clip == "hit", "the struck driver reacts")
+	check(arena.effects_active().sparks >= 1 and arena.effects_active().shake > 0.0, "a local hit throws sparks and shakes the camera")
+	# A guest built from the host's snapshot shows the same car states.
+	var guest := fixture()
+	var mirror := make_arena()
+	mirror.client_motion = true
+	guest.apply_snapshot(bytes_to_var(var_to_bytes(host.snapshot())))
+	mirror.update_visuals(guest, 0.016, 0)
+	for slot in [0, 1, 2]:
+		check(mirror.car_state(slot).ready == arena.car_state(slot).ready
+			and mirror.car_state(slot).boosting == arena.car_state(slot).boosting, "guest car %d matches the host's boost state" % slot)
+	# A knockout: the attacker's counter rises as the victim goes over.
+	host.players[2].pos = Vector2.UP * (Model.RADII[0] + 0.5)
+	host.players[2]._hit_by = 3
+	host.players[2]._hit_at = host.elapsed
+	host.step(Model.MAX_STEP)
+	arena.update_visuals(host, Model.MAX_STEP, 0)
+	check(not host.players[2].alive and host.players[3].kos == 1, "the staged shove is credited")
+	check(arena.effects_active().popups >= 1, "a credited knockout pops over the victim")
+	for n in 40:
+		host.step(Model.MAX_STEP)
+		arena.update_visuals(host, Model.MAX_STEP, 0)
+	check(arena.car_state(2).in_water and arena.car_state(2).driver_clip == "knockdown", "the fallen car reaches the water with its driver down")
+	# A new round clears the effects and snaps every car back on the dock.
+	var next := fixture()
+	next.round_id = 45
+	arena.update_visuals(next, 0.016, 0)
+	check(not arena.car_state(2).in_water and arena.car_state(2).visible and arena.effects_active().popups == 0,
+		"a new round resets falls and transient effects")
+	arena.queue_free()
+	mirror.queue_free()

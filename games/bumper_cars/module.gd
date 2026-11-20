@@ -60,6 +60,18 @@ var last_impact_time := -1.0
 var last_boost_time := -1.0
 var title_said := false
 var splashed := 0
+var last_second := 0
+var last_alive := 0
+var ten_said := false
+var seat_kos := PackedInt32Array([0, 0, 0, 0, 0, 0])
+var seat_alive := 0
+var seat_ready := 0
+var ready_flash := PackedFloat32Array([0, 0, 0, 0, 0, 0])
+var feed: Control
+var feed_lines: Array[Dictionary] = []
+const FEED_TIME := 3.6
+var hud_dt := 0.0
+var hud_tick := -1
 
 func _init(owner: Node) -> void:
 	main = owner
@@ -119,16 +131,38 @@ func round_started() -> void:
 	last_boost_time = -1.0
 	title_said = false
 	splashed = 0
+	last_second = 0
+	ten_said = false
+	feed_lines.clear()
+	var model: RefCounted = main.model
+	last_alive = model.alive_count() if model != null else 0
+	seat_alive = 0
+	seat_ready = 0
+	for i in Model.SEATS:
+		seat_kos[i] = model.players[i].kos if model != null else 0
+		ready_flash[i] = 0.0
+		if model != null and model.players[i].alive:
+			seat_alive |= 1 << i
+			seat_ready |= 1 << i
 
 func finish_hold() -> float:
 	return 1.65
 
 func finished() -> void:
 	release()
-	var timed_out: bool = main.model.remaining() <= 0.0
-	main.hud_count.font_size = 96
+	var model: RefCounted = main.model
+	var timed_out: bool = model.remaining() <= 0.0
+	var survivors: Array = range(Model.SEATS).filter(func(i): return model.players[i].alive)
+	var text := "TIME’S UP!" if timed_out else "ROUND OVER!"
+	var tint := Kit.INK
+	if not timed_out and survivors.size() == 1 and model.active_count > 1:
+		# The last car afloat gets its name in lights.
+		var slot: int = survivors[0]
+		text = "YOU WIN!" if main.is_local(slot) and not main.shared_screen else "%s WINS!" % str(model.players[slot].name).to_upper()
+		tint = Kit.colors[slot]
+	main.hud_count.font_size = Kit.fit(text, 96, 900.0, 44)
 	main.hud_count.outline_px = 14
-	main.hud_count.slam("TIME’S UP!" if timed_out else "ROUND OVER!", Kit.INK)
+	main.hud_count.slam(text, tint)
 	if timed_out:
 		main._voice("time_up")
 
@@ -153,6 +187,13 @@ func build_hud() -> void:
 	elif main.pad_captions():
 		instructions = "STICK / D-PAD   ·   A TO BOOST"
 	main._outlined(main._label(intro, instructions, Rect2(320, 80, 800, 44), 23, Kit.INK, true, HORIZONTAL_ALIGNMENT_CENTER), 8)
+	feed = Control.new()
+	feed.name = "KnockoutFeed"
+	feed.position = Vector2(26, 114)
+	feed.size = Vector2(330, 96)
+	feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(feed)
+	feed.draw.connect(_draw_feed)
 	plates.clear()
 	plate_names.clear()
 	plate_stats.clear()
@@ -192,19 +233,34 @@ func _draw_plate(plate: Control, slot: int) -> void:
 	batch.flush()
 	if p.alive:
 		var ready := 1.0 - clampf(float(p.cooldown) / Model.BOOST_COOLDOWN, 0.0, 1.0)
-		plate.draw_rect(Rect2(44, 60, 137, 4), Color("2b4b54"))
+		var full := ready >= 1.0
+		plate.draw_rect(Rect2(44, 59, 137, 6), Color("2b4b54"))
 		if ready > 0.0:
-			plate.draw_rect(Rect2(44, 60, 137 * ready, 4), team)
+			plate.draw_rect(Rect2(44, 59, 137 * ready, 6), team if full else team.darkened(0.35))
+		if ready_flash[slot] > 0.0:
+			var glow := ready_flash[slot] / 0.45
+			plate.draw_rect(Rect2(42, 56, 141, 12), Color(1, 1, 1, 0.8 * glow))
 
 func update_hud() -> void:
 	var model: RefCounted = main.model
+	var now := Time.get_ticks_msec()
+	hud_dt = clampf((now - hud_tick) / 1000.0, 0.0, 0.25) if hud_tick >= 0 else 0.0
+	hud_tick = now
 	var remaining := ceili(model.remaining())
 	timer.text = "%d:%02d" % [floori(remaining / 60.0), remaining % 60]
 	timer.modulate = AMBER if remaining <= 10 else Color.WHITE
 	detail.text = "%d LEFT  /  %d RINGS" % [model.alive_count(), Model.RADII.size() - 1 - model.ring_level]
 	var warning: bool = model.warning()
 	var seconds: int = ceili(Model.DROP_TIMES[model.ring_level] - model.elapsed) if warning else 0
-	cue.text = "RING DROPS IN %d" % seconds if warning else ""
+	cue.text = ("LAST RING DROPS IN %d" if model.ring_level == Model.DROP_TIMES.size() - 1 else "RING DROPS IN %d") % seconds if warning else ""
+	if warning and seconds != last_second and model.phase == "running":
+		# Each second of the warning lands with a tick and a pop.
+		cue.pivot_offset = cue.size * 0.5
+		cue.scale = Vector2.ONE * (1.35 if seconds <= 2 else 1.2)
+		Kit.tween(cue).tween_property(cue, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		cue.modulate = Kit.DANGER.lerp(AMBER, 0.3) if seconds <= 2 else Color.WHITE
+		_play_sfx("countdown_tick", 1.0 + 0.08 * (3 - mini(seconds, 3)))
+	last_second = seconds if warning else 0
 	var own: int = main.session.my_slot()
 	for i in Model.SEATS:
 		var p: Dictionary = model.players[i]
@@ -213,7 +269,7 @@ func update_hud() -> void:
 		else:
 			plate_names[i].text = str(p.name)
 		plate_names[i].modulate = Color.WHITE if p.alive else Kit.DIM
-		plate_stats[i].text = "%d KO  ·  %s" % [p.kos, "BOOST" if float(p.cooldown) <= 0.0 else "CHARGING"] if p.alive else "%d KO  ·  OUT" % p.kos
+		plate_stats[i].text = "%d KO  ·  %s" % [p.kos, "BOOST READY" if float(p.cooldown) <= 0.0 else "CHARGING"] if p.alive else "%d KO  ·  OUT" % p.kos
 		plate_stats[i].modulate = Color.WHITE if p.alive else Kit.DIM
 		plates[i].queue_redraw()
 	_update_cues(model, warning, own)
@@ -229,8 +285,9 @@ func _update_cues(model: RefCounted, warning: bool, own: int) -> void:
 	last_warning = warning
 	if model.ring_level > round_ring:
 		_play_audio("ring_drop")
-		main.hud_feedback.pop("RING DROPPED!", AMBER)
-		main.feedback_time = 0.85
+		main.hud_feedback.rattle("RING SUNK!" if model.ring_level < Model.DROP_TIMES.size() else "LAST STAND!", AMBER)
+		main.feedback_time = 0.95
+		main._shake_hud()
 	if model.ring_level != round_ring:
 		warned_rim = 0
 	round_ring = model.ring_level
@@ -256,6 +313,121 @@ func _update_cues(model: RefCounted, warning: bool, own: int) -> void:
 			main.feedback_time = 1.2
 	if warning:
 		_warn_local_drivers(model)
+	_update_knockouts(model, own)
+	var alive: int = model.alive_count()
+	if model.phase == "running" and alive == 2 and last_alive > 2 and model.active_count > 2:
+		main._voice("last_two")
+		if main.feedback_time <= 0.0:
+			main.hud_feedback.slam("FINAL TWO!", Kit.GOLD)
+			main.feedback_time = 1.1
+	last_alive = alive
+	if model.phase == "running" and not ten_said and model.remaining() <= 10.0 and alive > 1:
+		ten_said = true
+		main._voice("ten_seconds")
+	for i in Model.SEATS:
+		var p: Dictionary = model.players[i]
+		var bit := 1 << i
+		var ready: bool = p.alive and float(p.cooldown) <= 0.0
+		if ready and (seat_ready & bit) == 0 and model.phase == "running":
+			ready_flash[i] = 0.45
+		seat_ready = seat_ready | bit if ready else seat_ready & ~bit
+		ready_flash[i] = maxf(0.0, ready_flash[i] - get_process_delta())
+	_age_feed()
+
+## update_hud runs at the HUD's rate, not every frame: time it by the clock.
+func get_process_delta() -> float:
+	return hud_dt
+
+## Who went in, and who put them there. The attacker's counter rises on the
+## same tick the victim leaves the dock, so one update carries both.
+func _update_knockouts(model: RefCounted, own: int) -> void:
+	var gained: Array[int] = []
+	for i in Model.SEATS:
+		var kos: int = model.players[i].kos
+		if kos > seat_kos[i]:
+			gained.append(i)
+		seat_kos[i] = kos
+	for i in Model.SEATS:
+		var p: Dictionary = model.players[i]
+		var bit := 1 << i
+		var was: bool = (seat_alive & bit) != 0
+		if p.alive:
+			seat_alive |= bit
+			continue
+		seat_alive &= ~bit
+		if not was or not p.active:
+			continue
+		var by := -1
+		for g in gained:
+			if g != i:
+				by = g
+				break
+		if by >= 0:
+			gained.erase(by)
+		_push_feed(by, i)
+		var mine: bool = main.is_local(i)
+		if by >= 0 and main.is_local(by):
+			if main.shared_screen:
+				main.plate_say(by, "KNOCKOUT!", Kit.GOLD, false, 1.0)
+			elif not mine:
+				main.hud_feedback.slam("KNOCKOUT!", Kit.GOLD)
+				main.feedback_time = 1.0
+			_play_sfx("shove", 1.1)
+		if mine:
+			if main.shared_screen:
+				main.plate_say(i, "OUT!", Kit.DANGER, true, 1.4)
+			else:
+				var call := "YOU’RE OUT!"
+				if by >= 0 and str(model.players[by].name).length() <= 12:
+					call = "BUMPED BY %s!" % str(model.players[by].name).to_upper()
+				main.hud_feedback.rattle(call, Kit.DANGER)
+				main.feedback_time = 1.5
+				main._shake_hud()
+				main._voice("youre_out")
+			_play_sfx("eliminated", 0.9)
+
+func _push_feed(by: int, victim: int) -> void:
+	feed_lines.push_front({"by": by, "victim": victim, "age": 0.0})
+	if feed_lines.size() > 3:
+		feed_lines.resize(3)
+	if is_instance_valid(feed):
+		feed.queue_redraw()
+
+func _age_feed() -> void:
+	if feed_lines.is_empty():
+		return
+	var delta: float = get_process_delta()
+	for line in feed_lines:
+		line.age = float(line.age) + delta
+	while not feed_lines.is_empty() and float(feed_lines.back().age) >= FEED_TIME:
+		feed_lines.pop_back()
+	if is_instance_valid(feed):
+		feed.queue_redraw()
+
+func _draw_feed() -> void:
+	if main.model == null:
+		return
+	var y := 0.0
+	for line in feed_lines:
+		var fade := clampf((FEED_TIME - float(line.age)) / 0.5, 0.0, 1.0) * clampf(float(line.age) / 0.12, 0.0, 1.0)
+		var victim: int = line.victim
+		var by: int = line.by
+		var victim_name := str(main.model.players[victim].name).to_upper()
+		var parts: Array = []
+		if by >= 0:
+			parts = [[str(main.model.players[by].name).to_upper(), Kit.colors[by]], ["  BUMPED  ", Kit.MUTED], [victim_name, Kit.colors[victim]]]
+		else:
+			parts = [[victim_name, Kit.colors[victim]], ["  SANK", Kit.MUTED]]
+		var x := 0.0
+		for part in parts:
+			var text: String = part[0]
+			var color: Color = part[1]
+			color.a = fade
+			var outline := Kit.OUTLINE
+			outline.a = fade
+			Kit.text(feed, text, Vector2(x, y + 20), 17, color, 6, 0.0, 0.0, null, outline)
+			x += Kit.text_width(text, 17)
+		y += 26.0
 
 func _warn_local_drivers(model: RefCounted) -> void:
 	var limit: float = Model.RADII[model.ring_level + 1] - Model.BODY_RADIUS
@@ -272,6 +444,9 @@ func _warn_local_drivers(model: RefCounted) -> void:
 		else:
 			continue
 		warned_rim |= bit
+
+func _play_sfx(id: String, pitch: float) -> void:
+	main._sfx(id, 0.0, pitch)
 
 func _play_audio(id: String, pitch: float = 1.0) -> void:
 	if main.test_mode:
