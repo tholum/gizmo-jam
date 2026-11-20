@@ -96,6 +96,18 @@ Frame timing used llvmpipe at 1280×720 with the fixed-seed probe, sampled 10 se
 
 Low had no frame over twice its 33.3 ms budget before or after. Low's cost holds because the car paint lights per vertex without normal or metal maps on Low. A software renderer also samples small uncompressed copies of the car and driver textures at every level, because it decodes compressed textures on every fetch. That change is what halves High on llvmpipe. Physical GPU and Raspberry Pi timing remain open.
 
+## Pass 7 · Sumo polish
+
+| Game | Controls | Graphics | Motion | Clarity | Reliability | Opus /75 | Sol /75 |
+| --- | --- | --- | --- | --- | --- | ---: | ---: |
+| Sumo | 3 / — | 4 / — | 4 / — | 3 / — | 3 / — | 51 (+6) | — |
+
+This pass aimed at the gap between Sumo and the two core games rather than one cue. The dark steel pit is now a warm hall: a clay drum with a straw-bale lip, a bright pool of light on the ring, indigo crash mats, a cushion wall, lanterns, corner posts and four tiers of muted robot fans. The fans bounce on ring-outs and through the last ten seconds. The robots are 35% larger. A shove now has a crouching windup, a lunge, sparks with a shockwave, a 75 ms hit-stop on the victim, and a stagger that leans with the push and kicks up skid dust. A planted robot takes a low stance. A ring-out is a hop, tumble and landing on the mat, with a popup in the scorer's colour and **+1** over the scorer. The robot drops back in from above under a shield bubble. The camera shakes briefly on these events, and harder when a local robot is involved. The pack now has its own ElevenLabs palm, windup, stomp, fall, land, drop, drum and crowd sounds, plus four announcer lines for the first ring-out, local scores, doubles, streaks and new leaders. The HUD has larger scores that pop, gold **1ST** chips, and a clock that turns red and thumps through the last ten seconds while the ring's edge band pulses red. The winner stands alone at nearly twice the size. Bots now brace near the edge when an armed rival squares up. Over eight seeded six-bot rounds that left the ring-out pace unchanged (149 against 135 before).
+
+Evidence: matched captures at 1280×720 on High and Low (seed 74219, 20 s and 45 s), and an event capture of a staged shove, ring-out, landing and respawn, the last ten seconds and the results. Graphics and Motion each go up one point on those captures, which now read beside Spin Cycle and Live Wire. Clarity stays at 3. The popups, chips and the BRACED! cue use text and shape, not colour alone, but no one has yet watched a six-player pile. Controls and Reliability are unchanged. The rules suite adds a bot-brace check and a guest-arena check that rebuilds the model from 20 Hz snapshots. That check confirms the windup, strike, hit, ring-out, mat landing, drop-in, shield and champion states. Separately, the 1.1.0 and 1.2.0 models played full rounds as host and guest in both directions with identical snapshots. `net` stays 1. The full regression, the online round, pack, LAN and Chrome guest checks passed.
+
+Frame timing on Low at 1280×720 used three interleaved runs per build on a shared, loaded machine (medians). On the Intel GPU, p95 went from 14.1 to 13.5 ms and p99 from 15.7 to 15.6 ms. One after-run caught a load spike (p99 29 ms). On llvmpipe, p95 went from 20.6 to 23.4 ms and p99 from 24.7 to 27.4 ms, still inside the 33.3 ms budget. Low keeps the lightest robot mesh, bakes the lights, drops the floor's seams, and hides the fans on software renderers. The pack grew from 45 KB to 237 KB, mostly audio. Mixed-age play, a Raspberry Pi run and guest motion on real networks are still open.
+
 ## Baseline to final
 
 | Game | Opus /75 | Sol /75 |
@@ -103,12 +115,12 @@ Low had no frame over twice its 33.3 ms budget before or after. Low's cost holds
 | Spin Cycle | 57 → 57 | 57 → 57 |
 | Live Wire | 50 → 53 | 51 → 57 |
 | Bumper Cars | 34 → 53 | 45 → 53 |
-| Sumo | 42 → 45 | 50 → 56 |
+| Sumo | 42 → 51 | 50 → 56 |
 | Orb Racing | 41 → 47 | 47 → 53 |
 | Stampede Sheriff | 44 → 47 | 47 → 50 |
 | Plate Panic | 44 → 47 | 44 → 47 |
 | Salvage Line | 41 → 47 | 47 → 53 |
-| **Total /600** | **353 → 396** | **388 → 426** |
+| **Total /600** | **353 → 402** | **388 → 426** |
 
 The evidence includes the automated rules and network runs, seeded comparisons, fixed-rate clips, and software-rendered frame timings. The remaining 25 points per game require mixed-age human play. Physical hardware and guest animation cadence still need direct observation.
 

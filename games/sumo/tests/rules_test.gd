@@ -2,6 +2,8 @@ extends SceneTree
 ## Shove timing, ring-out attribution, respawns, and deterministic results.
 
 const Model = preload("res://games/sumo/model.gd")
+const Arena = preload("res://games/sumo/arena.gd")
+const Fighter = preload("res://games/sumo/fighter.gd")
 var failures := 0
 
 func check(condition: bool, label: String) -> void:
@@ -26,6 +28,9 @@ func setup_pair(model: RefCounted) -> void:
 	model.players[1].pos = Vector2(1.2, 0)
 
 func _initialize() -> void:
+	call_deferred("_run")
+
+func _run() -> void:
 	var model := fixture()
 	setup_pair(model)
 	model.command(0, "shove", true)
@@ -141,5 +146,96 @@ func _initialize() -> void:
 	for i in 5580:
 		guest.step(Model.STEP)
 	check(model.snapshot() == guest.snapshot(), "determinism with different step batches")
+	check_bot_brace()
+	check_presentation()
 	print("SUMO RULES ", "PASS" if failures == 0 else "FAILED")
 	quit(0 if failures == 0 else 1)
+
+## A cautious bot near the lip plants its feet when an armed rival squares up,
+## and does not when the rival faces away.
+func check_bot_brace() -> void:
+	var counts := []
+	for facing in [0.0, PI]:
+		var slots := []
+		for i in Model.SEATS:
+			slots.append({"name": str(i), "peer": 0, "bot": true})
+		var model := Model.new()
+		model.begin(77, slots)
+		model.step(Model.COUNTDOWN)
+		for i in Model.SEATS:
+			model.players[i].pos = model.socket(i, 2.0) * (0.0 if i > 1 else 1.0) + Vector2(-3.0, 3.0) * float(i > 1) * (i - 1)
+		model.players[0].pos = Vector2(4.2, 0)
+		model.players[0].boldness = 0.0
+		model.players[1].pos = Vector2(2.6, 0)
+		model.players[1].face = facing
+		var braced := 0
+		for n in 300:
+			model.players[0].think_tick = model.tick
+			model.players[0].queued = false
+			if model._think(0).is_zero_approx():
+				braced += 1
+		counts.append(braced)
+	check(counts[0] > 40 and counts[0] < 200, "cautious bot braces against an armed rival (%d/300)" % counts[0])
+	check(counts[1] == 0, "no brace when the rival faces away")
+
+## Arena and fighters driven by a guest model rebuilt from net v1 snapshots:
+## a shove produces windup, strike and hit, the ring-out a tumble onto the mat,
+## and the return a drop-in under the shield.
+func check_presentation() -> void:
+	var seats := []
+	for i in Model.SEATS:
+		seats.append({"name": str(i), "peer": i + 1, "bot": false})
+	var host := Model.new()
+	host.begin(415, seats, 44)
+	host.step(Model.COUNTDOWN)
+	for i in Model.SEATS:
+		host.players[i].pos = host.socket(i, 2.5)
+	host.players[1].pos = Vector2(Model.RADIUS - 0.5, 0)
+	host.players[0].pos = Vector2(Model.RADIUS - 1.6, 0)
+	host.players[0].face = 0.0
+	var guest := Model.new()
+	guest.begin(415, seats, 44)
+	guest.apply_snapshot(host.snapshot())
+	var arena: Node3D = Arena.new()
+	root.add_child(arena)
+	arena.set_menu(false)
+	arena.set_level("low")
+	arena.update_visuals(guest, 0.016, 0)
+	arena.events.clear()
+	host.command(0, "shove", true)
+	var kinds := {}
+	var fighter: Fighter = arena._fighters[1]
+	var lowest := 0.0
+	var top := -10.0
+	var bubble := false
+	for frame in 150:
+		host.step(1.0 / 60.0)
+		# Guests see the host three ticks at a time, like a 20 Hz snapshot.
+		if frame % 3 == 0:
+			guest.apply_snapshot(bytes_to_var(var_to_bytes(host.snapshot())))
+		arena.update_visuals(guest, 1.0 / 60.0, 0)
+		for event in arena.events:
+			kinds[event.kind] = kinds.get(event.kind, 0) + 1
+			if event.kind == "out":
+				check(event.scorer == 0, "ring-out event names the scorer")
+		arena.events.clear()
+		if not guest.players[1].alive:
+			lowest = minf(lowest, fighter.robot.position.y)
+		elif kinds.has("drop"):
+			top = maxf(top, fighter.robot.position.y)
+			bubble = bubble or fighter._bubble.visible
+	for kind in ["windup", "strike", "hit", "out", "land", "drop", "touchdown"]:
+		check(kinds.has(kind), "guest arena shows " + kind)
+	check(is_equal_approx(lowest, Fighter.PIT_Y), "ring-out lands on the crash mat")
+	check(top > 3.0, "respawn drops in from above")
+	check(bubble, "spawn shield bubble shows while protected")
+	check(fighter.robot.position.y == 0.0 and fighter.robot.visible, "respawned robot stands on the clay")
+	host.tick = Model.ROUND_TICKS - 1
+	host.step(Model.STEP)
+	guest.apply_snapshot(host.snapshot())
+	arena.set_menu(true)
+	arena.celebrate(0)
+	arena.update_visuals(guest, 0.016, -1)
+	check(arena._fighters[0].visible and not arena._fighters[1].visible, "only the champion stays on the dohyo")
+	check(arena._fighters[0].robot.scale.x > Fighter.SCALE * 1.5, "champion stands tall")
+	arena.free()
