@@ -255,10 +255,12 @@ func frame(_delta: float) -> void:
 	var own: int = main.session.my_slot()
 	var pad: int = main.pads.player_one()
 	var live := _input_active()
-	_sync_primary(pad)
-	if live and pad & ~_pad_before[own] & Pads.A:
-		_winch(own, true)
-	_pad_before[own] = pad
+	# Watching a round (my_slot() < 0): no tug of our own to steer or winch.
+	if own >= 0:
+		_sync_primary(pad)
+		if live and pad & ~_pad_before[own] & Pads.A:
+			_winch(own, true)
+		_pad_before[own] = pad
 	var seats: PackedInt32Array = main.seat_pads
 	for i in range(0, seats.size(), 2):
 		var slot := seats[i]
@@ -303,7 +305,7 @@ func _input_active() -> bool:
 		DisplayServer.get_name() == "headless" or main.get_window().has_focus())
 
 func _winch(slot: int, primary: bool) -> void:
-	if not _input_active() or main.model.phase != "running":
+	if slot < 0 or not _input_active() or main.model.phase != "running":
 		return
 	if primary:
 		main.session.send_input("winch", true)
@@ -313,6 +315,8 @@ func _winch(slot: int, primary: bool) -> void:
 		main.session.send_local_input(slot, "winch", false)
 
 func _sync_primary(pad: int) -> void:
+	if main.session.my_slot() < 0:
+		return
 	var held := 0
 	if _input_active():
 		held = _touch | (pad & Pads.DIRS)
@@ -321,6 +325,8 @@ func _sync_primary(pad: int) -> void:
 	_sync(main.session.my_slot(), held, true)
 
 func _sync(slot: int, want: int, primary: bool) -> void:
+	if slot < 0:
+		return
 	var changed := _sent[slot] ^ want
 	if changed == 0:
 		return
@@ -336,7 +342,9 @@ func _sync(slot: int, want: int, primary: bool) -> void:
 
 func _sample_pads() -> void:
 	_pad_before.fill(0)
-	_pad_before[main.session.my_slot()] = main.pads.player_one()
+	var own: int = main.session.my_slot()
+	if own >= 0:
+		_pad_before[own] = main.pads.player_one()
 	var seats: PackedInt32Array = main.seat_pads
 	for i in range(0, seats.size(), 2):
 		_pad_before[seats[i]] = main.pads.mask(seats[i + 1])

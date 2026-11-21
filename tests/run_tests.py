@@ -138,6 +138,20 @@ colors = subprocess.run(
 verify(colors)
 if "PARTY_COLORS_PASS" not in colors.stdout:
     raise SystemExit("Party colors test failed")
+# Joins mid-round: let in to watch, seated next round, never reset by ENet.
+late = subprocess.run(
+    base + ["--script", "res://tests/test_late_join.gd", "--", f"--port={port}"],
+    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45,
+)
+verify(late)
+if "LATE_JOIN_PASS" not in late.stdout:
+    raise SystemExit("Late join test failed")
+# Every watchable game, watched from launch to results with no seat.
+watch = subprocess.run(base + ["--script", "res://tests/test_watch.gd"], text=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+verify(watch)
+if "WATCH_PASS" not in watch.stdout:
+    raise SystemExit("Watch test failed")
 
 processes = []
 with tempfile.TemporaryDirectory(prefix="gizmojam-network-") as folder:

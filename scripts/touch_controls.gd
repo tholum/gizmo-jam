@@ -81,6 +81,8 @@ func _begin(index: int, pos: Vector2) -> void:
 	if _menu_rect().has_point(pos):
 		finger.role = "menu"
 		return
+	if main.session.watching:
+		return
 	var layout: Dictionary = main.play.touch_layout()
 	var role: String = layout.get("left" if pos.x < size.x * 0.5 else "right", "none")
 	if role == "stick" and _role_count("stick") > 0:
@@ -150,7 +152,8 @@ func _apply(actions: Array) -> void:
 # ------------------------------------------------------------------- drawing
 
 func _draw() -> void:
-	if not active():
+	# A member watching the round has no seat to steer.
+	if not active() or main.session.watching:
 		return
 	var layout: Dictionary = main.play.touch_layout()
 	var h := size.y

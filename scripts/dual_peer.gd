@@ -145,7 +145,8 @@ func _is_server_relay_supported() -> bool:
 
 func _set_refuse_new_connections(enable: bool) -> void:
 	_refusing = enable
-	enet.refuse_new_connections = enable
+	# Not forwarded to ENet: refusing there resets joiners, which crashes
+	# ENetConnection::service() in Godot 4.5.1 (see Session._begin).
 	web.refuse_new_connections = enable
 
 func _is_refusing_new_connections() -> bool:

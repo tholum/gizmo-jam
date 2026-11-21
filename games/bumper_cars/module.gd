@@ -308,7 +308,8 @@ func _update_cues(model: RefCounted, warning: bool, own: int) -> void:
 	splashed |= new_splashes
 	if new_splashes:
 		_play_audio("splash")
-		if new_splashes & (1 << own):
+		# Watching the round (own < 0): no car of ours to call out.
+		if own >= 0 and new_splashes & (1 << own):
 			main.hud_feedback.rattle("IN THE WATER!", SEAFOAM)
 			main.feedback_time = 1.2
 	if warning:
@@ -471,7 +472,7 @@ func frame(_delta: float) -> void:
 			held_keys.erase(code)
 	_sync_primary(pad)
 	var running: bool = not main.paused and main.model.phase == "running"
-	if running and pad & ~pad_before & Pads.A:
+	if running and pad & ~pad_before & Pads.A and main.session.my_slot() >= 0:
 		main.session.send_input("dash", true)
 	pad_before = pad
 	var live: bool = not main.paused and main.model.phase != "finished"
@@ -512,7 +513,7 @@ func touch(action: String, pressed: bool) -> void:
 		_sync_primary(main.pads.player_one())
 
 func _boost() -> void:
-	if main.model != null and main.model.phase == "running" and not main.paused:
+	if main.model != null and main.session.my_slot() >= 0 and main.model.phase == "running" and not main.paused:
 		_sync_primary(main.pads.player_one())
 		main.session.send_input("dash", true)
 
@@ -525,6 +526,10 @@ func _sync_primary(pad: int) -> void:
 	_send_primary(want)
 
 func _send_primary(want: int) -> void:
+	# Watching the round (my_slot() < 0): no car of ours to steer.
+	if main.session.my_slot() < 0:
+		sent = 0
+		return
 	var change := want ^ sent
 	if change == 0:
 		return

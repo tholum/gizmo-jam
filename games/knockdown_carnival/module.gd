@@ -224,7 +224,8 @@ func update_hud() -> void:
 	_clock.text = "%d:%02d" % [floori(seconds / 60.0), seconds % 60]
 	_clock.modulate = GOLD if seconds <= 10 else Color.WHITE
 	_clock_rim.text = "MATCH TIME"
-	_instruction.text = _controls()
+	# A member watching the round (no seat) gets the goal, not controls.
+	_instruction.text = _controls() if main.session.my_slot() >= 0 or main.shared_screen else "MOST TARGETS KNOCKED DOWN WINS"
 	if state.phase == "running" and state.layout_seconds() <= 2:
 		_instruction.text = "NEW BOARD AT THE BELL" if state.layout < 2 else "LAST PUCKS!"
 	_instruction.visible = state.phase != "finished"
@@ -247,9 +248,11 @@ func _update_cues(state: RefCounted) -> void:
 	var hit := ""
 	var hit_strength := 0
 	var shot_volume := -50.0
+	# A member watching the round (no seat) hears every seat alike, as on a shared screen.
+	var watching: bool = main.session.my_slot() < 0
 	for slot in main.active_slots:
 		var player: Dictionary = state.players[slot]
-		var audible: bool = main.is_local(slot) or main.shared_screen
+		var audible: bool = main.is_local(slot) or main.shared_screen or watching
 		if player.shot_tick > _last_shot[slot]:
 			_last_shot[slot] = player.shot_tick
 			shot_volume = maxf(shot_volume, -11.0 if audible else -22.0)
@@ -300,7 +303,7 @@ func touch_layout() -> Dictionary:
 	return {"left": "stick", "right": "jump", "left_label": "AIM", "right_label": "FLICK"}
 
 func touch(action: String, pressed: bool) -> void:
-	if action == "jump" and pressed and _input_active():
+	if action == "jump" and pressed and _input_active() and main.session.my_slot() >= 0:
 		main.session.send_input("flick", true)
 	elif action in ["left", "right"]:
 		var bit := Pads.LEFT if action == "left" else Pads.RIGHT

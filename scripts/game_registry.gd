@@ -18,6 +18,8 @@ extends RefCounted
 ## and 0.2.0 builds can always play them with us.
 
 const BUILTIN_IDS := ["twisted", "livewire"]
+## Built-in games whose module and arena run with no local seat (watchable()).
+const WATCHABLE_BUILTINS := ["twisted", "livewire"]
 ## Actions each built-in game accepts. Live Wire directions are held, so they
 ## send a press and a release; dash and jump only matter when pressed.
 const BUILTIN_ACTIONS := {
@@ -80,6 +82,11 @@ static func is_builtin(id: String) -> bool:
 
 static func supports_optional_seats(id: String) -> bool:
 	return is_builtin(id) or entry(id).get("optional_seats", false) == true
+
+## Whether this build's copy of the game can be watched by a member with no
+## seat (Session.watching): its module and arena cope with my_slot() == -1.
+static func watchable(id: String) -> bool:
+	return id in WATCHABLE_BUILTINS or entry(id).get("watchable", false) == true
 
 ## A new game module instance for `main`, or null if the id is unknown.
 static func instantiate(id: String, main: Node) -> RefCounted:
@@ -147,7 +154,7 @@ static func capabilities() -> Dictionary:
 	for id in _entries:
 		var e: Dictionary = _entries[id]
 		caps[id] = {"net": int(e.net), "version": str(e.version), "sha256": str(e.sha256), "trust": str(e.trust),
-			"optional_seats": supports_optional_seats(id)}
+			"optional_seats": supports_optional_seats(id), "watchable": watchable(id)}
 	return caps
 
 ## The menu card and the facts a guest needs to fetch a game it lacks.

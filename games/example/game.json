@@ -1,6 +1,7 @@
 {
   "id": "example",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "watchable": true,
   "net": 1,
   "core_min": 3,
   "publish": false,

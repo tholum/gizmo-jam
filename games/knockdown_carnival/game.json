@@ -1,6 +1,7 @@
 {
   "id": "knockdown_carnival",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "watchable": true,
   "optional_seats": true,
   "net": 1,
   "core_min": 11,

@@ -352,8 +352,12 @@ func _control_panel() -> void:
 	draw_rect(Rect2(0, size.y - 37, size.x, 37), Color("13283a"))
 	_text(hint, Vector2(center, size.y - 13), 19, PAPER, 0.5)
 	var all_locked: bool = state.occupied.all(func(slot): return state.players[slot].request >= 0)
-	if state.stage == Model.DRAFT and locals != 0 and not all_locked:
+	# A watcher (own < 0, no local seats) reads the room-wide draft lines, minus the "you".
+	var watching := own < 0 and locals == 0
+	if state.stage == Model.DRAFT and (locals != 0 or watching) and not all_locked:
 		_text("REQUEST A BLOCK  ·  ONE TALL AND ONE WIDE AVAILABLE", Vector2(center, 143), 17, PAPER, 0.5)
+	elif state.stage == Model.DRAFT and watching:
+		_text("ALL REQUESTS IN  ·  PICKS CAN STILL CHANGE", Vector2(center, 143), 17, MINT, 0.5)
 	elif state.stage == Model.DRAFT and locals != 0:
 		_text("ALL REQUESTS IN  ·  YOU CAN STILL CHANGE YOUR PICK", Vector2(center, 143), 17, MINT, 0.5)
 	elif state.stage == Model.DRAFT and not my.is_empty() and my.request < 0:

@@ -167,7 +167,8 @@ func _draw_board() -> void:
 	_draw_seams()
 	_draw_cursors()
 	_draw_pops()
-	if Platform.handheld and not _menu:
+	# A watcher (no seat: _own < 0, no local seats) has nothing to touch.
+	if Platform.handheld and not _menu and (_own >= 0 or local_mask != 0):
 		_touch_guide(Rect2(86, 480, 221, 29), "LEFT DRAG  ·  MOVE", touch_steering)
 		_touch_guide(Rect2(845, 480, 221, 29), "RIGHT SIDE  ·  HOLD", touch_holding)
 	if _champion >= 0 and _celebration > 0.0:

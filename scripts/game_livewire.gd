@@ -267,7 +267,8 @@ func update_hud() -> void:
 	var model: RefCounted = main.model
 	if plates.is_empty() or not is_instance_valid(status): return
 	var my_slot: int = main.session.my_slot()
-	var own: Dictionary = model.players[my_slot]
+	# Watching a round (my_slot() < 0): no runner of our own, like a shared screen.
+	var own: Dictionary = model.players[my_slot] if my_slot >= 0 else {}
 	var running: bool = model.phase == "running"
 	# Plates and standings.
 	var best := 0
@@ -315,13 +316,13 @@ func update_hud() -> void:
 	_update_surges(model, own, running)
 	if main.shared_screen:
 		_update_seats(model, running)
-	else:
+	elif not own.is_empty():
 		_update_events(model, own, running)
 
 ## The call-out and the surge sounds.
 func _update_surges(model: RefCounted, own: Dictionary, running: bool) -> void:
 	# A shared screen has no one runner to warn, so it gets the plain call-out.
-	var cell: int = -1 if main.shared_screen else model.grid.cell_at(Vector2(own.x, own.z))
+	var cell: int = -1 if main.shared_screen or own.is_empty() else model.grid.cell_at(Vector2(own.x, own.z))
 	var soonest: Dictionary = {}
 	var mine: Dictionary = {}
 	var fresh := false
@@ -344,7 +345,7 @@ func _update_surges(model: RefCounted, own: Dictionary, running: bool) -> void:
 			mine = s
 	surges_seen = seen
 	# A stunned runner cannot act on a warning, so they only get the plain one.
-	var can_move: bool = float(own.stun) <= 0.0 and not main.shared_screen
+	var can_move: bool = not own.is_empty() and float(own.stun) <= 0.0 and not main.shared_screen
 	on_the_line = running and can_move and not mine.is_empty() and float(mine.warn) > 0.0
 	var warn_time := float(model.SURGE_WARN)
 	var stage_note: String = STAGE_NAMES[last_stage] if clock < stage_note_until else ""
@@ -455,6 +456,9 @@ func frame(delta: float) -> void:
 	var shade: ColorRect = main.damage_shade
 	if not is_instance_valid(shade) or main.shared_screen:
 		return
+	if main.session.my_slot() < 0:
+		shade.visible = false
+		return
 	# The hazard frame snaps in on a zap, exactly like a Spin Cycle hit.
 	# While the runner stands on a charging line a thin edge of it pulses.
 	var model: RefCounted = main.model
@@ -531,7 +535,7 @@ func _hold(action: String, down: bool) -> void:
 
 func dash() -> void:
 	var model: RefCounted = main.model
-	if model == null:
+	if model == null or main.session.my_slot() < 0:
 		return
 	var can_dash := false
 	if model.phase == "running" and dash_guard <= 0.0:

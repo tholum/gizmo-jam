@@ -30,6 +30,22 @@ Then in `games/sumo/`:
 | `actions` | Input names `Session.send_input()` accepts for this game, at most 16. |
 | `input_budget` | Input messages per player per second the host accepts; the rest are dropped. |
 | `info` | `number`, `title`, `tags`, `blurb` for the card, and an optional `voice` cue id. |
+| `watchable` | Optional. `true` once the game can be watched by a member with no seat (see below). Members who join mid-round, or sit a round out, then see it live; otherwise they wait in the lobby. |
+
+### Watching
+
+A member who joins mid-round (or sits a round out) watches it when their copy
+of the game is `watchable`. Their main scene runs the round from the host's
+snapshots exactly like a seated guest's, except that `main.session.my_slot()`
+is **-1**, `main.local_mask` is 0 and `main.shared_screen` is false, and
+`main.session.send_input()` does nothing. The module still gets `frame()`,
+`update_hud()` and keys, and the arena gets `update_visuals(state, delta, -1)`.
+So before marking a game watchable, make sure nothing indexes a seat with
+`my_slot()` (in GDScript `players[-1]` is silently the last seat): no damage
+flash, screen shake, own-seat call-outs, sounds, local prediction or YOU
+marker for a missing seat. Test `my_slot() < 0`; do not read
+`session.watching`, which older cores lack. `tests/test_watch.gd --
+--only=<id>` plays a whole round as a watcher.
 
 ## 2. The three parts
 

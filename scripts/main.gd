@@ -1334,7 +1334,7 @@ func _show_lobby() -> void:
 	var waiting: int = session.waiting_count() if session.is_leader() else 0
 	var out: bool = session.sitting_out()
 	if out:
-		start_text = "ROUND IN PROGRESS  ·  YOU SIT THIS ONE OUT"
+		start_text = "ROUND IN PROGRESS  ·  YOU PLAY NEXT ROUND"
 	elif waiting > 0:
 		start_text = "WAITING FOR %d PLAYER%s" % [waiting, "" if waiting == 1 else "S"]
 	if (waiting > 0 or out) and session.is_leader():
@@ -1876,6 +1876,10 @@ func _show_game() -> void:
 		# Everyone in the round sees that this game is not a published one.
 		var tag := _tab(hud_root, "UNTRUSTED GAME  ·  DEVELOPER PACK", Vector2(area.x - 28, 104), Kit.DANGER, Kit.OUTLINE, 13, true)
 		tag.name = "UntrustedTag"
+	if session.watching:
+		# Joined mid-round (or sat it out): this screen only watches.
+		var watch := _tab(hud_root, "WATCHING  ·  YOU PLAY NEXT ROUND", Vector2(area.x - 28, 140), Kit.CYAN, Kit.OUTLINE, 15, true)
+		watch.name = "WatchTag"
 	_update_hud()
 
 ## Places the round HUD against the visible canvas: the shared frame here,
@@ -1903,6 +1907,8 @@ func _layout_hud() -> void:
 		damage_shade.material.set_shader_parameter("aspect", area.x / maxf(area.y, 1.0))
 	var untrusted: Control = hud_root.get_node_or_null("UntrustedTag")
 	if untrusted: untrusted.position.x = area.x - 28 - untrusted.size.x
+	var watch: Control = hud_root.get_node_or_null("WatchTag")
+	if watch: watch.position.x = area.x - 28 - watch.size.x
 	if play and play.has_method("layout_hud"):
 		play.layout_hud()
 
@@ -2276,8 +2282,13 @@ func _sync_local_seats() -> void:
 ## decides whether the screen is shared for the whole round.
 func _seat_round(start: bool = true) -> void:
 	var own := multiplayer.get_unique_id()
-	local_mask = 1 << session.my_slot()
 	seat_pads.clear()
+	if session.watching:
+		# Watching the round: no seat here, so nothing is local.
+		local_mask = 0
+		if start: shared_screen = false
+		return
+	local_mask = 1 << session.my_slot()
 	for m in session.members:
 		if m.has("pad") and int(m.peer) == own:
 			seat_pads.append(int(m.slot))
@@ -2496,6 +2507,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			return
 		if event.physical_keycode == KEY_ESCAPE:
 			if event.pressed: _toggle_pause()
+			return
+		if session.watching:
 			return
 		if play.key(event):
 			get_viewport().set_input_as_handled()

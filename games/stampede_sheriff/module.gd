@@ -328,6 +328,10 @@ func frame(_delta: float) -> void:
 		if not Input.is_physical_key_pressed(code):
 			_keys.erase(code)
 	var own: int = main.session.my_slot()
+	# A member watching the round (my_slot() < 0) has no sheriff to steer, and
+	# _pad_before[-1] would silently be seat 6's entry.
+	if own < 0:
+		return
 	var pad: int = main.pads.player_one()
 	var live := _input_active()
 	_sync_primary(pad)
@@ -377,7 +381,7 @@ func _input_active() -> bool:
 		DisplayServer.get_name() == "headless" or main.get_window().has_focus())
 
 func _clap(slot: int, primary: bool) -> void:
-	if not _input_active() or main.model.phase != "running":
+	if slot < 0 or not _input_active() or main.model.phase != "running":
 		return
 	if primary:
 		main.session.send_input("clap", true)
@@ -393,6 +397,8 @@ func _sync_primary(pad: int) -> void:
 	_sync(main.session.my_slot(), held, true)
 
 func _sync(slot: int, want: int, primary: bool) -> void:
+	if slot < 0:
+		return
 	var changed := _sent[slot] ^ want
 	if changed == 0:
 		return
@@ -408,7 +414,9 @@ func _sync(slot: int, want: int, primary: bool) -> void:
 
 func _sample_pads() -> void:
 	_pad_before.fill(0)
-	_pad_before[main.session.my_slot()] = main.pads.player_one()
+	var own: int = main.session.my_slot()
+	if own >= 0:
+		_pad_before[own] = main.pads.player_one()
 	var seats: PackedInt32Array = main.seat_pads
 	for i in range(0, seats.size(), 2):
 		_pad_before[seats[i]] = main.pads.mask(seats[i + 1])

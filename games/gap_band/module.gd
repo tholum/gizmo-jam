@@ -129,7 +129,10 @@ func frame(delta: float) -> void:
 	if not main.sound_enabled and is_instance_valid(_sounds):
 		_sounds.stop()
 	_sync_window()
-	_drive(main.session.my_slot(), _primary_mask(), delta)
+	# A member watching the round (my_slot() < 0) has no seat to steer.
+	var own: int = main.session.my_slot()
+	if own >= 0:
+		_drive(own, _primary_mask(), delta)
 	var seats: PackedInt32Array = main.seat_pads
 	for i in range(0, seats.size(), 2):
 		_drive(seats[i], main.pads.mask(seats[i + 1]), delta)
@@ -143,7 +146,9 @@ func key(event: InputEventKey) -> bool:
 	else:
 		_keys.erase(code)
 	_sync_window()
-	_drive(main.session.my_slot(), _primary_mask(), 0.0)
+	var own: int = main.session.my_slot()
+	if own >= 0:
+		_drive(own, _primary_mask(), 0.0)
 	return true
 
 func select_cell(cell: int) -> void:
@@ -157,9 +162,11 @@ func confirm_touch() -> void:
 	_confirm(main.session.my_slot())
 
 func cursor(slot: int) -> int:
-	return _cursor[slot]
+	return _cursor[slot] if slot >= 0 else -1
 
 func pending(slot: int) -> int:
+	if slot < 0:
+		return -1
 	return _pending[slot] if main.model != null and main.model.measure == _measure and main.model.window() == _window else -1
 
 func _primary_mask() -> int:
@@ -169,7 +176,9 @@ func _primary_mask() -> int:
 	return mask
 
 func _prime_held() -> void:
-	_held[main.session.my_slot()] = _primary_mask()
+	var own: int = main.session.my_slot()
+	if own >= 0:
+		_held[own] = _primary_mask()
 	var seats: PackedInt32Array = main.seat_pads
 	for i in range(0, seats.size(), 2):
 		_held[seats[i]] = main.pads.mask(seats[i + 1])
@@ -194,6 +203,8 @@ func _sync_window() -> void:
 			_pending[p.slot] = -1
 
 func _can_act(slot: int) -> bool:
+	if slot < 0:
+		return false
 	return main.view == "game" and not main.paused and main.model != null and _pending[slot] < 0 and (
 		DisplayServer.get_name() == "headless" or main.get_window().has_focus()) and (
 		not main.model.players[slot].bot and main.model.can_confirm(main.model.players[slot]))

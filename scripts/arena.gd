@@ -731,6 +731,8 @@ func _demo_waves(progress_value: float) -> Array:
 
 func update_visuals(model: RefCounted, delta: float, own_slot: int = 0) -> void:
 	local_slot = own_slot
+	# No local runner (watching a round): no YOU marker either.
+	if own_slot < 0 and is_instance_valid(you_marker): you_marker.visible = false
 	if model and visual_round != model.round_id:
 		_clear_rods()
 		visual_round = model.round_id

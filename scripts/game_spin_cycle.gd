@@ -272,8 +272,11 @@ func _update_seats(model: RefCounted) -> void:
 
 func frame(_delta: float) -> void:
 	var shade: ColorRect = main.damage_shade
-	if is_instance_valid(shade) and not main.shared_screen:
-		var flash: float = main.model.players[main.session.my_slot()].flash
+	var own: int = main.session.my_slot()
+	if is_instance_valid(shade) and not main.shared_screen and own < 0:
+		shade.visible = false
+	elif is_instance_valid(shade) and not main.shared_screen:
+		var flash: float = main.model.players[own].flash
 		shade.visible = flash > 0
 		if shade.visible: shade.material.set_shader_parameter("strength", clampf(flash / 0.42, 0.0, 1.0))
 	var pad: int = main.pads.player_one()
@@ -334,6 +337,8 @@ func key(event: InputEventKey) -> bool:
 	return false
 
 func send_control(action: String, pressed: bool) -> void:
+	# A member watching the round (my_slot() < 0) has no runner to steer.
+	if main.session.my_slot() < 0: return
 	main.session.send_input(action, pressed)
 	var model: RefCounted = main.model
 	if model and model.phase == "running" and model.players[main.session.my_slot()].hp > 0:

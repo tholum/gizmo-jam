@@ -324,6 +324,12 @@ func _draw_controls() -> void:
 	if _menu:
 		_label("SOLO HITS SCORE. SHARED SLOTS PLAY A REST.", CONFIRM.get_center(), 18, PAPER)
 		return
+	# A member watching the round (no seat) gets the rule line, not controls.
+	if _main.session.my_slot() < 0 and not _main.shared_screen:
+		_label("SOLO HITS SCORE. SHARED SLOTS PLAY A REST.", CONFIRM.get_center(), 18, PAPER)
+		if not _main.session.is_server():
+			_label("HOST CLOCK", Vector2(720, CONFIRM.get_center().y), 17, QUIET)
+		return
 	if Platform.handheld:
 		var p: Dictionary = _state.players[_own] if _own >= 0 else {}
 		var can_act: bool = not p.is_empty() and _state.can_confirm(p) and _play.pending(_own) < 0

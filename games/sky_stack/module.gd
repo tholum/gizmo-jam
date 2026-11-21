@@ -138,7 +138,7 @@ func _playing() -> bool:
 		DisplayServer.get_name() == "headless" or main.get_window().has_focus())
 
 func _send(slot: int, action: String, primary: bool) -> void:
-	if not _playing():
+	if slot < 0 or not _playing():
 		return
 	if primary:
 		main.session.send_input(action, true)
@@ -149,11 +149,13 @@ func frame(delta: float) -> void:
 	if not main.sound_enabled and is_instance_valid(sounds):
 		sounds.stop()
 	var own: int = main.session.my_slot()
-	_pad_frame(own, main.pads.player_one(), true, delta)
+	# Watching a round (my_slot() < 0): no bay of our own to drive.
+	if own >= 0:
+		_pad_frame(own, main.pads.player_one(), true, delta)
 	var seats: PackedInt32Array = main.seat_pads
 	for i in range(0, seats.size(), 2):
 		_pad_frame(seats[i], main.pads.mask(seats[i + 1]), false, delta)
-	if not touch_direction.is_empty():
+	if own >= 0 and not touch_direction.is_empty():
 		touch_repeat -= delta
 		if touch_repeat <= 0.0:
 			touch_repeat = REPEAT_RATE
@@ -202,7 +204,9 @@ func release() -> void:
 	forget_keys()
 	pad_before.fill(0)
 	pad_repeat.fill(REPEAT_WAIT)
-	pad_before[main.session.my_slot()] = main.pads.player_one()
+	var own: int = main.session.my_slot()
+	if own >= 0:
+		pad_before[own] = main.pads.player_one()
 	var seats: PackedInt32Array = main.seat_pads
 	for i in range(0, seats.size(), 2):
 		pad_before[seats[i]] = main.pads.mask(seats[i + 1])

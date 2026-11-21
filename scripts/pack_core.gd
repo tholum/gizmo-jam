@@ -137,7 +137,8 @@ static func game_entry(data: Dictionary, id: String, trust: String, sha256: Stri
 	var e := {"id": id, "version": data.get("version"), "net": data.get("net"), "core_min": data.get("core_min", 0),
 		"actions": data.get("actions"), "input_budget": data.get("input_budget"), "info": info,
 		"module": "res://games/%s/module.gd" % id, "trust": trust, "sha256": sha256, "size": size,
-		"optional_seats": data.get("optional_seats", false) == true}
+		"optional_seats": data.get("optional_seats", false) == true,
+		"watchable": data.get("watchable", false) == true}
 	var problem := Registry.validate_entry(e)
 	if not problem.is_empty(): return {"error": problem}
 	e.net = int(e.net)

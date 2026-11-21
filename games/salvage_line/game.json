@@ -1,6 +1,7 @@
 {
   "id": "salvage_line",
-  "version": "1.1.0",
+  "version": "1.1.1",
+  "watchable": true,
   "optional_seats": true,
   "net": 1,
   "core_min": 10,

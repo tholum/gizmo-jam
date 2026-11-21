@@ -4,7 +4,11 @@ extends Node3D
 ##
 ## The surface main.gd relies on (every game arena has it):
 ##   update_visuals(state, delta, own_slot)  state is the model, or whatever
-##                    the module's backdrop() returned (null = idle)
+##                    the module's backdrop() returned (null = idle).
+##                    own_slot is -1 for a member watching the round with no
+##                    seat (and in menus): mark no one as "YOU" then, and keep
+##                    the camera on its neutral framing rather than seat -1,
+##                    which an array index would silently read as the last seat.
 ##   set_level(level)  "low", "balanced" or "high"
 ##   show_identities   true while Tab is held
 ## Optional: set_menu(on), set_inset(fraction), celebrate(slot).

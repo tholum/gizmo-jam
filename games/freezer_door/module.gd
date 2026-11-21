@@ -197,8 +197,11 @@ func update_hud() -> void:
 	_wave_clock.text = ":%02d" % wave_seconds
 	_wave_clock.modulate = Arena.HOT if wave_seconds <= 2 else Arena.MINT
 	var own: int = main.session.my_slot()
-	_hint.text = "HOLD TO OPEN  ·  RELEASE IN THE STRIPE" if main.shared_screen else _instruction(state, own)
-	_hint.modulate = Arena.MINT if _in_band(state, own) and not main.shared_screen else Color.WHITE
+	# Watching the round (own < 0) reads like a shared screen: players[-1]
+	# would otherwise coach seat 6's drawer.
+	var general: bool = main.shared_screen or own < 0
+	_hint.text = "HOLD TO OPEN  ·  RELEASE IN THE STRIPE" if general else _instruction(state, own)
+	_hint.modulate = Arena.MINT if not general and _in_band(state, own) else Color.WHITE
 	for p in state.players:
 		if not p.active:
 			continue
@@ -311,6 +314,10 @@ func _sync_primary() -> void:
 	_sync(main.session.my_slot(), held, true)
 
 func _sync(slot: int, want: int, primary: bool) -> void:
+	# Watching the round (my_slot() < 0): no seat to drive, and _sent[-1]
+	# would quietly be seat 6's held mask.
+	if slot < 0:
+		return
 	var changed := _sent[slot] ^ want
 	if changed == 0:
 		return

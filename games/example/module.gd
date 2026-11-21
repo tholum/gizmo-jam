@@ -94,6 +94,13 @@ func update_hud() -> void:
 	for i in labels.size():
 		var p: Dictionary = model.players[i]
 		labels[i].text = "%s\n%d" % [main._role(i, p, mine), p.score]
+	# A member who joined mid-round watches it with no seat: my_slot() is -1.
+	# Everyone's labels above still update, but there is no "own" player, and
+	# model.players[-1] would silently be the last seat, so its hits and misses
+	# would pop up here as if they were the watcher's. Stop before any own-seat
+	# feedback (callouts, damage flash, shake, sounds, camera follow).
+	if mine < 0:
+		return
 	var own: Dictionary = model.players[mine]
 	if int(own.score) > last_score:
 		main.hud_feedback.slam("ON BEAT!" if int(own.streak) < 5 else "STREAK %d!" % int(own.streak), Kit.LIME)
@@ -109,6 +116,10 @@ func frame(_delta: float) -> void:
 # -------------------------------------------------------------------- input
 
 func key(event: InputEventKey) -> bool:
+	# Watchers (my_slot() < 0) have nothing to send. main does not route keys
+	# to a watcher, but frame() still runs, so guard any input you read there.
+	if main.session.my_slot() < 0:
+		return false
 	if event.physical_keycode in [KEY_SPACE, KEY_UP, KEY_W]:
 		if event.pressed != held:
 			held = event.pressed

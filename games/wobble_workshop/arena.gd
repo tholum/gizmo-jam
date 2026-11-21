@@ -485,15 +485,21 @@ func _draw_instruction() -> void:
 	var own: Dictionary = _state.players[_own] if _own >= 0 else {}
 	var chosen := _selected(_own)
 	var work: bool = _state.window() == "work"
+	# A member watching the round (my_slot() < 0) has no joint to wind: show a
+	# neutral panel instead of another seat's forecast or "your" prompts.
+	var watching := _own < 0 and not _menu
 	var status := "UPRIGHT" if Model.safe(_state.torque) else ("AT SPRING STOP" if absi(_state.torque) >= Model.STOP else "LEANING")
 	_box(Rect2(20, 93, 246, 103), PANEL, PALE)
 	_text("SPRING RIG", Vector2(34, 116), 19, PALE, 0.0)
 	_text(status, Vector2(34, 153), 27, MINT if Model.safe(_state.torque) else RUST, 0.0)
 	_box(Rect2(20, 218, 246, 238), Color("382b37"), PALE)
-	_text("YOUR FORECAST", Vector2(34, 241), 21, CREAM, 0.0)
+	_text("FORECAST" if watching else "YOUR FORECAST", Vector2(34, 241), 21, CREAM, 0.0)
 	if _menu:
 		_text("WIND A JOINT", Vector2(34, 281), 21, GOLD, 0.0)
 		_text("THEN BALANCE THE TOY", Vector2(34, 314), 18, CREAM, 0.0)
+	elif watching:
+		_text("WATCHING", Vector2(34, 281), 21, GOLD, 0.0)
+		_text("THE CREW BALANCES THE TOY", Vector2(34, 314), 16, CREAM, 0.0)
 	elif not work:
 		_text("WAIT FOR GO" if _state.phase == "countdown" else "REHEARSAL SEALED", Vector2(34, 282), 20, PALE, 0.0)
 	elif chosen >= 0 and not own.is_empty() and chosen in _state.options(_own):
@@ -524,7 +530,7 @@ func _draw_instruction() -> void:
 			Vector2(34, 279), 19, CREAM, 0.0)
 		if not Model.safe(_state.torque):
 			_text("YOUR ADJUSTMENTS CLOSED", Vector2(34, 315), 17, RUST, 0.0)
-	_draw_sweep(own, work)
+	_draw_sweep(own, work and not watching)
 
 func _draw_sweep(own: Dictionary, work: bool) -> void:
 	_box(Rect2(773, 93, 256, 259), Color("382b37"), PALE)

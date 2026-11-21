@@ -159,7 +159,8 @@ func update_hud() -> void:
 	var state: RefCounted = main.model
 	var seconds := ceili(state.remaining())
 	_match.text = "%d:%02d" % [floori(seconds / 60.0), seconds % 60]
-	_hint.text = _controls() if state.fork_age() < 42 else "RIDE +1   •   MATCH THE ARCH CREST +1"
+	var watching: bool = main.session.my_slot() < 0
+	_hint.text = _controls() if state.fork_age() < 42 and not watching else "RIDE +1   •   MATCH THE ARCH CREST +1"
 	var age: int = state.fork_age()
 	var lead: int = state.lead_route()
 	for p in state.players:
@@ -264,6 +265,10 @@ func _sync_primary() -> void:
 	_sync(main.session.my_slot(), held, true)
 
 func _sync(slot: int, want: int, primary: bool) -> void:
+	# Watching the round (my_slot() < 0): no seat to drive, and _sent[-1]
+	# would quietly be seat 6's held mask.
+	if slot < 0:
+		return
 	var changed := _sent[slot] ^ want
 	if changed == 0:
 		return

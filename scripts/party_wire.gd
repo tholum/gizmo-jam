@@ -32,6 +32,11 @@ const PICK_COLOR := 4
 const COLOR_REJECTED := 5
 ## Leader to host: mark an unoccupied slot as a bot or open.
 const SET_BOT := 6
+## Host to a member who is not in the round being played: the round's launch
+## ({"seed", "seats", "round", "game"}), so it can watch. Snapshots follow.
+## Sent only to members whose HELLO said "watch" and whose copy of the game
+## is watchable.
+const WATCH := 7
 
 static func encode(kind: int, payload: Dictionary) -> PackedByteArray:
 	var bytes := PackedByteArray([MAGIC_0, MAGIC_1, VERSION, kind])

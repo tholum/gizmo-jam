@@ -144,7 +144,10 @@ func _draw_card(card: Control, slot: int) -> void:
 func update_hud() -> void:
 	var state: RefCounted = main.model
 	var button := _tap_caption()
-	if Platform.handheld:
+	if main.session.my_slot() < 0 and not main.shared_screen:
+		# A member watching the round has no guest to steer.
+		_controls_hint.text = "TRADE UP BEFORE THE BELL"
+	elif Platform.handheld:
 		_controls_hint.text = "LEFT DRAG TO MOVE   •   TAP RIGHT"
 	elif main.shared_screen:
 		_controls_hint.text = "MOVE   •   " + button + " TO ACT"
@@ -266,7 +269,7 @@ func touch_layout() -> Dictionary:
 
 func touch(action: String, pressed: bool) -> void:
 	if action == "dash":
-		if pressed and _input_active():
+		if pressed and _input_active() and main.session.my_slot() >= 0:
 			main.session.send_input("tap", true)
 			main.session.send_input("tap", false)
 		return
@@ -284,9 +287,13 @@ func _sync_primary() -> void:
 		held = _touch | (main.pads.player_one() & (Pads.DIRS | Pads.A))
 		for code in _keys:
 			held |= int(KEYS[code])
-	_sync(main.session.my_slot(), held, true)
+	var own: int = main.session.my_slot()
+	if own >= 0:
+		_sync(own, held, true)
 
 func _sync(slot: int, want: int, primary: bool) -> void:
+	if slot < 0:
+		return
 	var changed := _sent[slot] ^ want
 	if changed == 0:
 		return

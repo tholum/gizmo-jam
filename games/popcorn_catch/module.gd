@@ -230,6 +230,8 @@ func _update_cues(state: RefCounted) -> void:
 		_cue("burst", -9.0)
 	var primary_cue := ""
 	var other_cue := ""
+	# A shared screen, or a watcher with no seat (my_slot() < 0), hears every bowl alike.
+	var everyone: bool = main.shared_screen or main.session.my_slot() < 0
 	for slot in M.SEATS:
 		var player: Dictionary = state.players[slot]
 		if not player.active:
@@ -242,7 +244,7 @@ func _update_cues(state: RefCounted) -> void:
 			cue = "big_bank" if player.bank_points >= M.BIG_BANK + M.BANK_BONUS else "bank"
 			_last_bank[slot] = player.last_bank
 		if not cue.is_empty():
-			if main.is_local(slot) or main.shared_screen:
+			if everyone or main.is_local(slot):
 				if primary_cue.is_empty() or Sounds.PRIORITY[cue] > Sounds.PRIORITY[primary_cue]:
 					primary_cue = cue
 			elif other_cue.is_empty():
@@ -296,6 +298,9 @@ func _input_active() -> bool:
 		DisplayServer.get_name() == "headless" or main.get_window().has_focus())
 
 func _sync_primary() -> void:
+	# Watching a round (my_slot() < 0): no seat of our own to steer.
+	if main.session.my_slot() < 0:
+		return
 	var held := 0
 	if _input_active():
 		held = _touch | (main.pads.player_one() & Pads.DIRS)
@@ -304,6 +309,8 @@ func _sync_primary() -> void:
 	_sync(main.session.my_slot(), held, true)
 
 func _sync(slot: int, want: int, primary: bool) -> void:
+	if slot < 0:
+		return
 	var changed := _sent[slot] ^ want
 	if changed == 0:
 		return

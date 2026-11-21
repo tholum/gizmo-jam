@@ -1,6 +1,7 @@
 {
   "id": "bumper_cars",
-  "version": "1.2.0",
+  "version": "1.2.1",
+  "watchable": true,
   "optional_seats": true,
   "net": 1,
   "core_min": 10,

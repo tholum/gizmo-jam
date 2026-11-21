@@ -95,6 +95,13 @@ var hello_clock: Dictionary = {}
 var states: Dictionary = {}
 ## Peers in the round being played (host and clients alike).
 var round_peers: Array = []
+## Client: watching the round being played without a seat in it (joined
+## mid-round, or sat it out). my_slot() is -1 while this is set.
+var watching := false
+## Host: members watching the round being played. They get its snapshots.
+var watchers: Array = []
+## Host: the round being played, for members who start watching it late.
+var round_launch: Dictionary = {}
 ## Host: TCP port of the file server that hands packs to members (0 = none).
 var file_port := 0
 ## Client: the host's HELLO, or {} for a 0.2.0 host (or before it arrives).
@@ -156,6 +163,8 @@ func is_online() -> bool:
 
 ## The seat of the person at this machine's keyboard: the peer's first member.
 func my_slot() -> int:
+	if watching:
+		return -1
 	var id := multiplayer.get_unique_id()
 	for m in members:
 		if int(m.peer) == id:
@@ -320,6 +329,9 @@ func close() -> void:
 	hello_clock.clear()
 	states.clear()
 	round_peers.clear()
+	watching = false
+	watchers.clear()
+	round_launch.clear()
 	host_info.clear()
 	party.clear()
 	local_status.clear()
@@ -340,8 +352,10 @@ func _register(player_name: String, protocol: int) -> void:
 	if mode != "host":
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if protocol != PROTOCOL or playing or members.size() >= MAX_PLAYERS:
-		_rejected.rpc_id(sender, "Round in progress or lobby full. Try again after this round." if protocol == PROTOCOL else "Game versions do not match.")
+	# A round in progress does not turn anyone away: they sit it out (and
+	# watch it, if their build can) and play from the next one.
+	if protocol != PROTOCOL or members.size() >= MAX_PLAYERS:
+		_rejected.rpc_id(sender, "The party is full (6 players). Try again when someone leaves." if protocol == PROTOCOL else "Game versions do not match.")
 		return
 	for m in members:
 		if int(m.peer) == sender:
@@ -350,8 +364,9 @@ func _register(player_name: String, protocol: int) -> void:
 	members.append({"peer": sender, "name": clean_name(player_name), "slot": slot})
 	if not caps.has(sender):
 		hello_clock[sender] = 0.0
-	notice = "%s joined the party." % clean_name(player_name)
+	notice = ("%s joined. They play from the next round." if playing else "%s joined the party.") % clean_name(player_name)
 	_broadcast_roster()
+	_update_watchers()
 
 @rpc("authority", "call_remote", "reliable")
 func _rejected(reason: String) -> void:
@@ -378,6 +393,23 @@ func _connected_members() -> Array:
 				if enet_peer and enet_peer.get_state() == ENetPacketPeer.STATE_CONNECTED:
 					connected.append(id)
 	return connected
+
+## Host: lets every member who is not in the round being played watch it,
+## once their build says it can and their copy of the game is ready and
+## watchable. Called whenever any of that may have changed.
+func _update_watchers() -> void:
+	if mode != "host" or not playing or round_launch.is_empty():
+		return
+	for peer in _connected_members():
+		if peer in round_peers or peer in watchers:
+			continue
+		var c: Dictionary = caps.get(peer, {})
+		if not c.get("watch", false) or not c.get("games", {}).get(game, {}).get("watchable", false):
+			continue
+		if member_state(peer).state != "ready":
+			continue
+		watchers.append(peer)
+		_send(peer, Wire.WATCH, round_launch)
 
 ## Connected members who are in the round being played.
 func _round_members() -> Array:
@@ -587,7 +619,12 @@ func _begin() -> void:
 	var seed_value := randi()
 	round_peers = [1]
 	if mode == "host":
-		multiplayer.multiplayer_peer.refuse_new_connections = true
+		# Never refuse_new_connections here: people may join mid-round (they
+		# watch, see _update_watchers). It also refuses nothing at the socket
+		# on plain UDP: Godot 4.5.1 resets each such joiner, and the next
+		# ENetConnection::service() then frees a list node and reads its next
+		# pointer. That crashed a macOS host mid-round (EXC_BAD_ACCESS in
+		# ENetConnection::service, 2026-11-20).
 		for peer in _connected_members():
 			if member_state(peer).state == "ready":
 				round_peers.append(peer)
@@ -598,8 +635,11 @@ func _begin() -> void:
 		for peer in round_peers:
 			if peer != 1:
 				_launch.rpc_id(peer, seed_value, seats, round_number, game)
+		round_launch = {"seed": seed_value, "seats": seats, "round": round_number, "game": game}
+		watchers.clear()
 		_broadcast_party()
 		_launch(seed_value, seats, round_number, game)
+		_update_watchers()
 	else:
 		_launch(seed_value, slots(), round_number, game)
 
@@ -609,6 +649,26 @@ func _launch(seed_value: int, seats: Array, number: int, game_id: String) -> voi
 	# mistake, and playing a different game would be worse than sitting out.
 	if not Registry.has(game_id):
 		return
+	watching = false
+	_start(seed_value, seats, number, game_id)
+
+## Client: the host's WATCH. Shows the round being played, with no seat in it.
+func _watch(data: Dictionary) -> void:
+	if mode != "client" or (playing and not watching):
+		return
+	if typeof(data.get("seed")) != TYPE_INT or typeof(data.get("round")) != TYPE_INT or typeof(data.get("seats")) != TYPE_ARRAY:
+		return
+	var id: Variant = data.get("game")
+	if typeof(id) != TYPE_STRING or not Registry.has(id) or not Registry.watchable(id):
+		return
+	if watching and int(data.round) == round_number:
+		return
+	for seat in data.seats:
+		if typeof(seat) != TYPE_DICTIONARY: return
+	watching = true
+	_start(data.seed, data.seats, data.round, id)
+
+func _start(seed_value: int, seats: Array, number: int, game_id: String) -> void:
 	game = game_id
 	playing = true
 	round_number = number
@@ -623,7 +683,7 @@ func _launch(seed_value: int, seats: Array, number: int, game_id: String) -> voi
 	round_started.emit(seed_value, seats, number)
 
 func send_input(action: String, pressed: bool) -> void:
-	if not playing or action not in Registry.actions(game):
+	if not playing or watching or action not in Registry.actions(game):
 		return
 	if is_server():
 		input_received.emit(my_slot(), action, pressed)
@@ -651,6 +711,8 @@ func send_snapshot(data: Dictionary) -> void:
 		var packed := var_to_bytes(data).compress(FileAccess.COMPRESSION_DEFLATE)
 		for peer in _round_members():
 			_state.rpc_id(peer, packed)
+		for peer in watchers:
+			_state.rpc_id(peer, packed)
 
 @rpc("authority", "call_remote", "unreliable_ordered", 1)
 func _state(packed: PackedByteArray) -> void:
@@ -677,8 +739,9 @@ func _request_lobby() -> void:
 func _open_lobby() -> void:
 	playing = false
 	round_peers.clear()
+	watchers.clear()
+	round_launch.clear()
 	if mode == "host":
-		multiplayer.multiplayer_peer.refuse_new_connections = false
 		for peer in _connected_members():
 			_lobby.rpc_id(peer)
 		_broadcast_party()
@@ -687,6 +750,7 @@ func _open_lobby() -> void:
 @rpc("authority", "call_remote", "reliable")
 func _lobby() -> void:
 	playing = false
+	watching = false
 	round_peers.clear()
 	returned_to_lobby.emit()
 
@@ -765,6 +829,7 @@ func _peer_left(id: int) -> void:
 		if int(m.peer) == id and id in round_peers:
 			seat_disconnected.emit(int(m.slot))
 	round_peers.erase(id)
+	watchers.erase(id)
 	members = members.filter(func(m): return int(m.peer) != id)
 	if id == leader_id:
 		leader_id = int(members[0].peer) if not members.is_empty() else 1
@@ -788,7 +853,7 @@ func _send(peer: int, kind: int, payload: Dictionary) -> void:
 func _hello_payload() -> Dictionary:
 	var payload := {"build": int(ProjectSettings.get_setting("application/config/build", 0)),
 		"version": str(ProjectSettings.get_setting("application/config/version", "")),
-		"games": Registry.capabilities(), "optional_seats": true}
+		"games": Registry.capabilities(), "optional_seats": true, "watch": true}
 	if mode == "host":
 		payload["file_port"] = file_port
 		payload["color_picking"] = true
@@ -814,13 +879,17 @@ func _packet(sender: int, bytes: PackedByteArray) -> void:
 			if mode == "host":
 				if typeof(data.get("games")) != TYPE_DICTIONARY: return
 				caps[sender] = {"build": int(data.get("build", 0)), "legacy": false, "games": _clean_caps(data.games),
-					"optional_seats": data.get("optional_seats", false) == true}
+					"optional_seats": data.get("optional_seats", false) == true, "watch": data.get("watch", false) == true}
 				hello_clock.erase(sender)
 				_send(sender, Wire.HELLO, _hello_payload())
 				_broadcast_party()
+				_update_watchers()
 			elif sender == 1 and (mode == "client" or mode == "joining"):
 				host_info = data
 				party_changed.emit()
+		Wire.WATCH:
+			if sender == 1:
+				_watch(data)
 		Wire.PARTY:
 			if sender == 1 and (mode == "client" or mode == "joining"):
 				party = data
@@ -831,6 +900,7 @@ func _packet(sender: int, bytes: PackedByteArray) -> void:
 				if not Registry.valid_id(state): return
 				states[sender] = {"game": str(data.get("game", "")), "state": state, "progress": clampi(int(data.get("progress", 0)), 0, 100)}
 				_broadcast_party()
+				_update_watchers()
 		Wire.PICK_COLOR:
 			if mode == "host" and _member(sender):
 				if typeof(data.get("slot")) != TYPE_INT or typeof(data.get("color")) != TYPE_INT:
@@ -858,7 +928,7 @@ func _clean_caps(raw: Dictionary) -> Dictionary:
 		var e: Dictionary = raw[id]
 		clean[id] = {"net": int(e.get("net", 0)), "version": str(e.get("version", "")).left(32),
 			"sha256": str(e.get("sha256", "")).left(64), "trust": str(e.get("trust", "")).left(16),
-			"optional_seats": e.get("optional_seats", false) == true}
+			"optional_seats": e.get("optional_seats", false) == true, "watchable": e.get("watchable", false) == true}
 	return clean
 
 func _broadcast_party() -> void:

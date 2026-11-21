@@ -172,6 +172,9 @@ func _pulse(slot: int = -1) -> void:
 	if not _racing():
 		return
 	if slot < 0:
+		# A member watching the round (my_slot() < 0) has no orb to boost.
+		if main.session.my_slot() < 0:
+			return
 		_sync_primary(main.pads.player_one())
 		main.session.send_input("dash", true)
 		main.session.send_input("dash", false)
@@ -182,7 +185,7 @@ func _pulse(slot: int = -1) -> void:
 
 func _sync_primary(pad: int) -> void:
 	var wanted := 0
-	if _steering():
+	if _steering() and main.session.my_slot() >= 0:
 		wanted = _touch | (pad & Pads.DIRS)
 		for code in _keys:
 			wanted |= int(KEYS[code])
@@ -235,6 +238,8 @@ func build_hud() -> void:
 	main._hud_count()
 	var intro: Control = main._hud_intro()
 	var reminder := "%s   ·   %s TO BOOST" % _control_captions()
+	if main.session.my_slot() < 0 and not main.shared_screen:
+		reminder = "THREE LAPS   ·   FOLLOW THE GATES"
 	main._outlined(main._label(intro, reminder, Rect2(315, 105, 810, 36), 23,
 		Kit.INK, true, HORIZONTAL_ALIGNMENT_CENTER), 7)
 
@@ -327,18 +332,19 @@ func update_hud() -> void:
 
 
 func _update_route(race: RefCounted, own: int) -> void:
-	var p: Dictionary = race.players[own]
 	_route_dir.modulate = Color.WHITE
 	if race.phase == "finished":
 		_route_dir.text = "•"
 		_route_title.text = "RACE COMPLETE"
 		_route_detail.text = "%d OF %d FINISHED" % [_finishers(), _racer_count()]
 		return
-	if main.shared_screen:
+	# A shared screen, or a member watching with no seat (own < 0): no single route.
+	if main.shared_screen or own < 0:
 		_route_dir.text = "•"
 		_route_title.text = "FOLLOW THE GATES"
 		_route_detail.text = "NEXT GATE ON EACH CARD"
 		return
+	var p: Dictionary = race.players[own]
 	if p.finish >= 0.0:
 		_route_dir.text = "•"
 		_route_title.text = "FINISHED  " + _time(p.finish)
